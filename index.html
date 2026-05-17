@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StudioID AI - កម្មវិធីកែច្នៃរូបថតកាតឆ្លាតវៃ</title>
+    
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts for Khmer Language -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:ital,wght@0,100..700;1,100..700&display=swap" rel="stylesheet">
+    
+    <!-- React and ReactDOM CDN -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    
+    <!-- Babel CDN to compile JSX in browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Lucide Icons CDN -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- Firebase SDK CDNs -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+
+    <style>
+        body {
+            font-family: 'Kantumruy Pro', sans-serif;
+            background-color: #0f172a; /* Dark slate background */
+        }
+        .shimmer {
+            background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
+            background-size: 200% 100%;
+            animation: loading 1.5s infinite;
+        }
+        @keyframes loading {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+    </style>
+</head>
+<body class="min-h-screen text-slate-100 flex flex-col justify-between">
+
+    <div id="root" class="flex-grow flex flex-col"></div>
+
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+
+        // =========================================================================
+        // 🔑 ADMIN API KEY POOL (ប្រព័ន្ធចែករំលែកកូនសោ AI រួម)
+        // លោកអ្នកអាចបន្ថែម API Keys ឥតគិតថ្លៃរបស់ Gemini ជាច្រើនចូលទៅក្នុងបញ្ជីនេះ។
+        // ប្រព័ន្ធនឹងធ្វើការបែងចែក Keys ទាំងនេះទៅឱ្យអ្នកប្រើប្រាស់ទូទៅដោយស្វ័យប្រវត្ត។
+        // ម្នាក់ៗនឹងត្រូវបានកម្រិតឱ្យប្រើប្រាស់បានអតិបរមា ១,០០០ ដងក្នុងមួយថ្ងៃ។
+        const ADMIN_API_KEY_POOL = [
+            "AIzaSyARSAiwpV8neIqBXWN3YkSWdzL7mWtM3aw" // កូនសោ Gemini របស់លោកអ្នក
+        ];
+        // =========================================================================
+
+        // Firebase Configuration (ព័ត៌មានពិតប្រាកដរបស់លោកអ្នក)
+        const firebaseConfig = {
+            apiKey: "AIzaSyARSAiwpV8neIqBXWN3YkSWdzL7mWtM3aw",
+            authDomain: "reakidphoto.firebaseapp.com",
+            projectId: "reakidphoto",
+            storageBucket: "reakidphoto.firebasestorage.app",
+            messagingSenderId: "205092482945",
+            appId: "1:205092482945:web:a72f393f48fe6671c7c280",
+            measurementId: "G-C1LGGF6PR5"
+        };
+
+        const isDummyFirebase = !firebaseConfig.apiKey || 
+                                firebaseConfig.apiKey.includes("DummyKey") || 
+                                firebaseConfig.apiKey.includes("ReplaceWithYourActual");
+
+        let isFirebaseAvailable = false;
+        let auth = null;
+        let googleProvider = null;
+
+        if (!isDummyFirebase) {
+            try {
+                if (!firebase.apps.length) {
+                    firebase.initializeApp(firebaseConfig);
+                }
+                auth = firebase.auth();
+                googleProvider = new firebase.auth.GoogleAuthProvider();
+                isFirebaseAvailable = true;
+            } catch (e) {
+                console.warn("Firebase authentication error:", e);
+            }
+        }
+
+        function App() {
+            const [user, setUser] = useState(null);
+            const [isAuthLoading, setIsAuthLoading] = useState(true);
+            const [originalImage, setOriginalImage] = useState(null);
+            const [originalBase64, setOriginalBase64] = useState(null);
+            const [generatedImage, setGeneratedImage] = useState(null);
+            const [isProcessing, setIsProcessing] = useState(false);
+            const [apiKey, setApiKey] = useState("");
+            const [showKeyModal, setShowKeyModal] = useState(false);
+            const [suitStyle, setSuitStyle] = useState("male_suit"); 
+            const [bgColor, setBgColor] = useState("blue"); 
+            const [skinRetouch, setSkinRetouch] = useState("smooth"); 
+            const [customPrompt, setCustomPrompt] = useState("");
+            const [sliderPosition, setSliderPosition] = useState(50);
+            const [isDraggingSlider, setIsDraggingSlider] = useState(false);
+            const [error, setError] = useState(null);
+            const [activeTab, setActiveTab] = useState("create"); 
+            const [processingStep, setProcessingStep] = useState(0);
+            
+            // ប្រព័ន្ធគ្រប់គ្រង Quota សម្រាប់គណនីនីមួយៗ
+            const [userQuota, setUserQuota] = useState(1000); 
+            const [usedCount, setUsedCount] = useState(0);
+
+            const fileInputRef = useRef(null);
+            const sliderRef = useRef(null);
+
+            const steps = [
+                "កំពុងវិភាគទម្រង់ផ្ទៃមុខ និងគ្រោងឆ្អឹងស្មា...",
+                "កំពុងបំពាក់សម្លៀកបំពាក់ថ្មី និងកែតម្រូវទំហំ...",
+                "កំពុងលុបផ្ទៃក្រោយ និងជំនួសពណ៌ថ្មី...",
+                "កំពុងដំណើរការខាត់ស្បែកមុខឱ្យម៉ត់រលោងបែបស្ទូឌីយោ...",
+                "រួចរាល់ជាស្ថាពរ! កំពុងបង្កើតរូបភាពកម្រិតច្បាស់..."
+            ];
+
+            const bgColorsDetails = {
+                "blue": { name: "ខៀវស្តង់ដារ", code: "#1e40af", prompt: "solid studio royal blue background (#1e40af)" },
+                "light-blue": { name: "ខៀវខ្ចី", code: "#60a5fa", prompt: "solid studio light blue background (#60a5fa)" },
+                "white": { name: "ពណ៌ស", code: "#ffffff", prompt: "solid pristine white studio background (#ffffff)" },
+                "red": { name: "ពណ៌ក្រហម", code: "#dc2626", prompt: "solid studio red background (#dc2626)" },
+                "grey": { name: "ពណ៌ប្រផេះ", code: "#94a3b8", prompt: "solid neutral studio grey background (#94a3b8)" },
+                "office": { name: "ការិយាល័យ", code: "linear-gradient(135deg, #cbd5e1, #94a3b8)", prompt: "beautifully blurred high-end modern corporate office background with soft bokeh" }
+            };
+
+            const suitDetails = {
+                "male_suit": { 
+                    name: "អាវធំបុរស (Suit)", 
+                    prompt: "Dress the person in a premium sharp black male formal suit, crisp white collared shirt, and a professional dark tie.",
+                    previewIcon: "👔"
+                },
+                "female_suit": { 
+                    name: "អាវធំនារី (Blazer)", 
+                    prompt: "Dress the person in an elegant dark female professional blazer/suit and a clean professional inner blouse.",
+                    previewIcon: "🧥"
+                },
+                "school_uniform": { 
+                    name: "សម្លៀកបំពាក់សាលា", 
+                    prompt: "Dress the person in a neat short-sleeved white school uniform shirt with an open-neck pointed collar, suitable for official student photo ID.",
+                    previewIcon: "🏫"
+                },
+                "event_dress": { 
+                    name: "សម្លៀកបំពាក់កម្មវិធី", 
+                    prompt: "Dress the person in an elegant white lace embroidered event dress with high collar/mock neck, beautiful detailed lace patterns on the upper chest and shoulders.",
+                    previewIcon: "✨"
+                }
+            };
+
+            const skinDetails = {
+                "natural": { name: "ធម្មជាតិ", prompt: "Apply subtle, natural skin smoothing to remove minor blemishes while keeping real skin textures." },
+                "smooth": { name: "ម៉ត់រលោង", prompt: "Apply beautiful, flawless studio skin smoothing. Remove blemishes and acne, soften skin pores, and even out the skin tone perfectly." },
+                "pro": { name: "ស្ទូឌីយោអាជីព", prompt: "Apply high-end professional studio skin retouching. Smooth the skin perfectly, remove any imperfections, add a radiant studio-glow with soft professional highlight/contour lighting." }
+            };
+
+            // ពិនិត្យមើលស្ថានភាពគណនីនៅពេលបើក App
+            useEffect(() => {
+                if (isFirebaseAvailable && auth) {
+                    const unsubscribe = auth.onAuthStateChanged((currentUser) => {
+                        if (currentUser) {
+                            setUser(currentUser);
+                            loadUserStats(currentUser.uid);
+                        } else {
+                            setUser(null);
+                        }
+                        setIsAuthLoading(false);
+                    });
+                    return () => unsubscribe();
+                } else {
+                    setIsAuthLoading(false);
+                }
+            }, []);
+
+            // ទាញយកទិន្នន័យ Quota ប្រើប្រាស់របស់សមាជិកម្នាក់ៗ
+            const loadUserStats = (uid) => {
+                const savedKey = localStorage.getItem(`gemini_key_${uid}`);
+                if (savedKey) setApiKey(savedKey);
+
+                const today = new Date().toDateString();
+                const storedDate = localStorage.getItem(`quota_date_${uid}`);
+                const storedUsed = localStorage.getItem(`quota_used_${uid}`);
+
+                if (storedDate === today) {
+                    setUsedCount(parseInt(storedUsed || "0", 10));
+                } else {
+                    localStorage.setItem(`quota_date_${uid}`, today);
+                    localStorage.setItem(`quota_used_${uid}`, "0");
+                    setUsedCount(0);
+                }
+            };
+
+            // គ្រប់គ្រងការ Login ជាមួយ Google
+            const handleLogin = async () => {
+                const isIframe = window.self !== window.top;
+                const isLocalFile = window.location.protocol === "file:";
+
+                if (isIframe || isLocalFile || !isFirebaseAvailable || !auth) {
+                    console.log("Environment restriction detected. Logging in as Local Guest.");
+                    handleGuestLogin();
+                    return;
+                }
+
+                try {
+                    setError(null);
+                    await auth.signInWithPopup(googleProvider);
+                } catch (err) {
+                    console.warn("Popup authentication failed, switching to Guest login:", err);
+                    handleGuestLogin();
+                }
+            };
+
+            // ចូលជាគណនីភ្ញៀវ
+            const handleGuestLogin = () => {
+                const guestUser = {
+                    uid: "guest-user-id-local",
+                    displayName: "សមាជិកសាកល្បង (Guest)",
+                    email: "guest@reakidphoto.com",
+                    photoURL: "https://www.gravatar.com/avatar/00000000000000000000000000000000?d=mp&f=y"
+                };
+                setUser(guestUser);
+                loadUserStats(guestUser.uid);
+            };
+
+            // ចាកចេញពីគណនី
+            const handleLogout = async () => {
+                if (isFirebaseAvailable && auth) {
+                    try {
+                        await auth.signOut();
+                    } catch (e) {
+                        console.log("Firebase signOut error bypassed.");
+                    }
+                }
+                setUser(null);
+                setOriginalImage(null);
+                setGeneratedImage(null);
+                setApiKey("");
+            };
+
+            // ប្រព័ន្ធជ្រើសរើស API Key ឆ្លាតវៃ (ទាញយកពី Pool ឬ ប្រើប្រាស់ Key ផ្ទាល់ខ្លួន)
+            const getActiveApiKey = () => {
+                if (apiKey && apiKey.trim() !== "") {
+                    return apiKey;
+                }
+                if (ADMIN_API_KEY_POOL && ADMIN_API_KEY_POOL.length > 0) {
+                    const keyIndex = Math.abs(hashCode(user?.uid || "guest")) % ADMIN_API_KEY_POOL.length;
+                    return ADMIN_API_KEY_POOL[keyIndex];
+                }
+                return null;
+            };
+
+            const hashCode = (str) => {
+                let hash = 0;
+                for (let i = 0; i < str.length; i++) {
+                    const char = str.charCodeAt(i);
+                    hash = (hash << 5) - hash + char;
+                    hash |= 0;
+                }
+                return hash;
+            };
+
+            const handleImageUpload = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    if (file.size > 10 * 1024 * 1024) {
+                        setError("ទំហំរូបភាពធំពេក! សូមជ្រើសរើសរូបភាពក្រោម 10MB។");
+                        return;
+                    }
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        setOriginalImage(reader.result);
+                        const base64Data = reader.result.split(',')[1];
+                        setOriginalBase64(base64Data);
+                        setError(null);
+                        setGeneratedImage(null); 
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const generateAIPhoto = async () => {
+                if (!user) {
+                    setError("សូមធ្វើការ Login ឬចុចចូលជាភ្ញៀវជាមុនសិន!");
+                    return;
+                }
+
+                if (usedCount >= userQuota) {
+                    setError("សោកស្តាយ! លោកអ្នកបានប្រើប្រាស់អស់កូតាកំណត់ ១,០០០ ដងសម្រាប់ថ្ងៃនេះហើយ។ សូមរង់ចាំការ Reset នៅថ្ងៃស្អែក។");
+                    return;
+                }
+
+                const activeKey = getActiveApiKey();
+                if (!activeKey) {
+                    setError("សោកស្តាយ! មិនទាន់មាន API Key ណាមួយត្រូវបានភ្ជាប់ក្នុងប្រព័ន្ធឡើយ។ សូមចុច 'បញ្ចូល Key ផ្ទាល់ខ្លួន' នៅខាងលើ។");
+                    setShowKeyModal(true);
+                    return;
+                }
+
+                if (!originalBase64) {
+                    setError("សូមបញ្ចូលរូបថតរបស់អ្នកជាមុនសិន!");
+                    return;
+                }
+
+                setIsProcessing(true);
+                setProcessingStep(0);
+                setError(null);
+
+                const progressInterval = setInterval(() => {
+                    setProcessingStep(prev => {
+                        if (prev < steps.length - 2) return prev + 1;
+                        return prev;
+                    });
+                }, 2500);
+
+                try {
+                    const selectedSuit = suitDetails[suitStyle].prompt;
+                    const selectedBg = bgColorsDetails[bgColor].prompt;
+                    const selectedSkin = skinDetails[skinRetouch].prompt;
+                    
+                    const mainPrompt = `Transform the person in this uploaded photo into a highly professional, studio-quality ID card / passport photo.
+1. Attire & Dressing: ${selectedSuit}
+2. Background: Replace the entire background completely with a ${selectedBg}.
+3. Face & Pose: Keep the person's exact face, identity, features, facial structure, and hair color, but render them looking straight ahead into the camera in a centered, symmetrical, professional passport/ID pose.
+4. Skin Retouching & Light: ${selectedSkin} No harsh shadows, elegant studio ring-light illumination.
+5. Overall Quality: The result must look incredibly realistic, photorealistic, premium quality, sharp focus, with no digital distortion or weird artifacts. ${customPrompt ? `Additional requirements: ${customPrompt}` : ""}`;
+
+                    const payload = {
+                        contents: [{
+                            role: "user",
+                            parts: [
+                                { text: mainPrompt },
+                                {
+                                    inlineData: {
+                                        mimeType: "image/png",
+                                        data: originalBase64
+                                    }
+                                }
+                            ]
+                        }],
+                        generationConfig: {
+                            responseModalities: ["IMAGE"]
+                        }
+                    };
+
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image-preview:generateContent?key=${activeKey}`;
+
+                    const response = await fetch(apiUrl, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload)
+                    });
+
+                    clearInterval(progressInterval);
+
+                    if (!response.ok) {
+                        throw new Error(`API Error: ${response.status}. សូមពិនិត្យមើលថាតើ API Key របស់លោកអ្នកត្រឹមត្រូវ និងមានសុពលភាពដែរឬទេ។`);
+                    }
+
+                    const result = await response.json();
+                    const part = result?.candidates?.[0]?.content?.parts?.find(p => p.inlineData);
+
+                    if (part && part.inlineData?.data) {
+                        const newUsedCount = usedCount + 1;
+                        setUsedCount(newUsedCount);
+                        localStorage.setItem(`quota_used_${user.uid}`, newUsedCount.toString());
+
+                        setProcessingStep(steps.length - 1);
+                        setGeneratedImage(`data:${part.inlineData.mimeType};base64,${part.inlineData.data}`);
+                    } else {
+                        throw new Error("ការឆ្លើយតបពី AI មិនមានផ្ទុកទិន្នន័យរូបភាពត្រឹមត្រូវឡើយ។ សូមព្យាយាមឡើងវិញ។");
+                    }
+
+                } catch (err) {
+                    console.error(err);
+                    setError(err.message || "មានបញ្ហាបច្ចេកទេសកើតឡើងក្នុងការបម្លែងរូបភាព។");
+                } finally {
+                    setIsProcessing(false);
+                }
+            };
+
+            const handleSaveApiKey = () => {
+                if (user) {
+                    const keyType = user.uid === "guest-user-id-local" ? "guest" : user.uid;
+                    localStorage.setItem(`gemini_key_${keyType}`, apiKey);
+                }
+                setShowKeyModal(false);
+            };
+
+            const handleSliderMove = (clientX) => {
+                if (!sliderRef.current) return;
+                const rect = sliderRef.current.getBoundingClientRect();
+                const x = clientX - rect.left;
+                const percentage = Math.max(0, Math.min(100, (x / rect.width) * 100));
+                setSliderPosition(percentage);
+            };
+
+            useEffect(() => {
+                const handleMouseUp = () => setIsDraggingSlider(false);
+                const handleMouseMove = (e) => {
+                    if (isDraggingSlider) handleSliderMove(e.clientX);
+                };
+                window.addEventListener('mouseup', handleMouseUp);
+                window.addEventListener('mousemove', handleMouseMove);
+                return () => {
+                    window.removeEventListener('mouseup', handleMouseUp);
+                    window.removeEventListener('mousemove', handleMouseMove);
+                };
+            }, [isDraggingSlider]);
+
+            const downloadResult = () => {
+                if (!generatedImage) return;
+                const link = document.createElement("a");
+                link.href = generatedImage;
+                link.download = `StudioID_AI_${Date.now()}.png`;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            };
+
+            useEffect(() => {
+                if (window.lucide) {
+                    window.lucide.createIcons();
+                }
+            });
+
+            // ១. បង្ហាញសញ្ញា Loading ពេលកំពុងផ្ទៀងផ្ទាត់ Auth របស់ Firebase
+            if (isAuthLoading) {
+                return (
+                    <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center text-white">
+                        <div className="w-14 h-14 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+                        <p className="text-sm font-bold text-indigo-300">កំពុងផ្ទៀងផ្ទាត់គណនី...</p>
+                    </div>
+                );
+            }
+
+            // ២. បង្ហាញផ្ទាំង LOGIN មុនគេបង្អស់ (Login-First Screen)
+            if (!user) {
+                return (
+                    <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 relative overflow-hidden">
+                        <div className="absolute top-[-20%] left-[-20%] w-[60%] h-[60%] bg-indigo-600/10 rounded-full blur-[120px] pointer-events-none" />
+                        <div className="absolute bottom-[-20%] right-[-20%] w-[60%] h-[60%] bg-violet-600/10 rounded-full blur-[120px] pointer-events-none" />
+                        
+                        <div className="max-w-md w-full bg-slate-900/90 border border-slate-800 p-8 rounded-3xl shadow-2xl text-center z-10 backdrop-blur-md">
+                            <div className="bg-gradient-to-tr from-indigo-600 to-violet-600 w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-lg shadow-indigo-500/20">
+                                <i data-lucide="camera" className="w-8 h-8 text-white"></i>
+                            </div>
+                            <h2 className="text-2xl font-black text-white mb-2 tracking-wide">StudioID AI</h2>
+                            <p className="text-xs text-slate-400 mb-8 leading-relaxed">
+                                សូមធ្វើការឡុកចូល (Log in) ជាមួយគណនី Google (Gmail) របស់អ្នកដើម្បីបង្កើត ឬកែច្នៃរូបថតកាតផ្លូវការយ៉ាងស្រស់ស្អាត។
+                            </p>
+                            
+                            <div className="flex flex-col gap-3">
+                                <button onClick={handleLogin} className="w-full flex items-center justify-center gap-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5 px-6 rounded-2xl transition-all shadow-lg shadow-indigo-600/30 transform active:scale-[0.98]">
+                                    <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M12.24 10.285V13.4h6.887c-.275 1.565-1.88 4.604-6.887 4.604-4.33 0-7.866-3.577-7.866-8s3.536-8 7.866-8c2.46 0 4.105 1.025 5.047 1.926l2.427-2.334C17.955 2.192 15.34 1 12.24 1 5.923 1 12.24s4.923 11.24 11.24 11.24c6.593 0 11.01-4.636 11.01-11.24 0-.756-.08-1.333-.178-1.955H12.24z"/></svg>
+                                    <span>ចូលគណនីជាមួយ Google</span>
+                                </button>
+                                
+                                <button onClick={handleGuestLogin} className="w-full py-3.5 px-6 border border-slate-800 bg-slate-800/50 hover:bg-slate-800 text-slate-300 rounded-2xl text-xs font-bold transition-all">
+                                    ចូលសាកល្បងដោយមិនបាច់គណនី (Guest Mode)
+                                </button>
+                            </div>
+
+                            <p className="text-[10px] text-slate-500 mt-6 leading-relaxed">
+                                ការរក្សាទុកទិន្នន័យរបស់លោកអ្នកត្រូវបានធានាសុវត្ថិភាពខ្ពស់ដោយប្រព័ន្ធ Google Firebase Auth។
+                            </p>
+                        </div>
+                    </div>
+                );
+            }
+
+            // ៣. បង្ហាញផ្ទាំងកម្មវិធីចម្បង (បន្ទាប់ពីបាន Login រួចរាល់)
+            return (
+                <div className="flex flex-col min-h-screen bg-slate-950">
+                    
+                    {/* Header */}
+                    <header className="sticky top-0 z-40 bg-slate-900/90 backdrop-blur-md border-b border-slate-800">
+                        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                                <div className="bg-gradient-to-tr from-indigo-600 to-violet-600 p-2.5 rounded-xl text-white shadow-md">
+                                    <i data-lucide="camera" className="w-6 h-6 animate-pulse"></i>
+                                </div>
+                                <div>
+                                    <h1 className="text-xl sm:text-2xl font-black bg-gradient-to-r from-indigo-600 to-violet-600 bg-clip-text text-transparent">StudioID AI</h1>
+                                    <p className="text-[11px] font-medium text-slate-400 tracking-wider">ប្រព័ន្ធកែច្នៃរូបថតកាតស្វ័យប្រវត្តិ</p>
+                                </div>
+                            </div>
+                            
+                            <div className="flex items-center gap-2 sm:gap-4">
+                                <button onClick={() => setActiveTab("create")} className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${activeTab === 'create' ? 'bg-slate-800 text-indigo-400' : 'text-slate-300 hover:bg-slate-800'}`}>កែច្នៃរូបភាព</button>
+                                <button onClick={() => setActiveTab("help")} className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${activeTab === 'help' ? 'bg-slate-800 text-indigo-400' : 'text-slate-300 hover:bg-slate-800'}`}>ជំនួយ</button>
+                                
+                                <div className="flex items-center gap-2 bg-slate-900 p-1.5 rounded-xl pr-3 border border-slate-800">
+                                    <img src={user.photoURL} alt={user.displayName} className="w-8 h-8 rounded-full border border-indigo-500/30" />
+                                    <div className="hidden md:block text-left">
+                                        <p className="text-xs font-bold text-white leading-tight">{user.displayName}</p>
+                                        <p className="text-[9px] text-slate-400">{user.email}</p>
+                                    </div>
+                                    <button onClick={handleLogout} className="text-slate-400 hover:text-red-500 ml-1 transition-colors">
+                                        <i data-lucide="log-out" className="w-4 h-4"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* Main Section */}
+                    <main className="flex-grow max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full animate-fade-in">
+                        {activeTab === "create" ? (
+                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                                
+                                {/* Left Controls */}
+                                <div className="lg:col-span-5 flex flex-col gap-6">
+                                    
+                                    {/* Quota Widget (បង្ហាញកូតា ១០០០ ដងដាច់ដោយឡែកពីគ្នា) */}
+                                    <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-2xl p-5 border border-slate-800 shadow-xl flex items-center justify-between">
+                                        <div className="flex items-center gap-3">
+                                            <div className="p-2.5 rounded-xl bg-indigo-500/15 text-indigo-400">
+                                                <i data-lucide="gauge" className="w-5 h-5"></i>
+                                            </div>
+                                            <div>
+                                                <p className="text-[10px] text-slate-400 tracking-wider">កូតាគណនីរបស់អ្នកប្រចាំថ្ងៃ</p>
+                                                <div className="flex items-baseline gap-1.5 mt-0.5">
+                                                    <span className="text-xl font-black text-indigo-400">{usedCount}</span>
+                                                    <span className="text-slate-600 text-xs">/</span>
+                                                    <span className="text-slate-400 text-sm font-semibold">{userQuota} ដង</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <button 
+                                            onClick={() => setShowKeyModal(true)} 
+                                            className="text-xs border border-indigo-500/30 hover:border-indigo-400 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-200 font-bold px-3 py-2 rounded-xl transition-all flex items-center gap-1"
+                                        >
+                                            <i data-lucide="key" className="w-3.5 h-3.5"></i> {apiKey ? 'ប្តូរ Key ផ្ទាល់ខ្លួន' : 'ប្រើ Key ផ្ទាល់ខ្លួន'}
+                                        </button>
+                                    </div>
+
+                                    {/* Upload box */}
+                                    <div className="bg-slate-900 border border-slate-800 shadow-xl rounded-2xl p-6">
+                                        <h2 className="text-md font-bold text-white mb-4 flex items-center gap-2 border-b pb-3 border-slate-800"><span className="bg-indigo-950 text-indigo-400 w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold">1</span>បញ្ចូលរូបថតដើមរបស់អ្នក</h2>
+                                        <div onClick={() => fileInputRef.current.click()} className={`border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center cursor-pointer transition-all ${originalImage ? 'border-indigo-500/50 bg-indigo-950/20' : 'border-slate-800 hover:border-indigo-500 bg-slate-950'}`}>
+                                            <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
+                                            {originalImage ? (
+                                                <div className="relative w-full max-h-56 overflow-hidden rounded-lg flex items-center justify-center">
+                                                    <img src={originalImage} alt="Original" className="max-h-56 object-contain rounded-lg" />
+                                                </div>
+                                            ) : (
+                                                <div className="text-center py-6">
+                                                    <div className="w-12 h-12 bg-slate-900 rounded-full shadow-md flex items-center justify-center mx-auto mb-3 border border-slate-800">
+                                                        <i data-lucide="upload-cloud" className="w-5 h-5 text-indigo-400"></i>
+                                                    </div>
+                                                    <p className="text-slate-300 font-bold text-sm mb-1">អូសរូបភាពចូល ឬ ចុចទីនេះ</p>
+                                                    <p className="text-[11px] text-slate-500">ទំហំរូបភាពកម្រិតអតិបរមា 10MB</p>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Settings options */}
+                                    <div className="bg-slate-900 border border-slate-800 shadow-xl rounded-2xl p-6">
+                                        <h2 className="text-md font-bold text-white mb-4 flex items-center gap-2 border-b pb-3 border-slate-800"><span className="bg-indigo-950 text-indigo-400 w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold">2</span>កំណត់ទម្រង់រូបថតកាត AI</h2>
+                                        
+                                        <div className="flex flex-col gap-4">
+                                            <div>
+                                                <label className="text-xs font-bold text-slate-300 mb-2 block">ជ្រើសរើសប្រភេទសម្លៀកបំពាក់</label>
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    {Object.keys(suitDetails).map((key) => (
+                                                        <button key={key} onClick={() => setSuitStyle(key)} className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all text-center flex items-center justify-center gap-2 ${suitStyle === key ? 'border-indigo-500 bg-indigo-950 text-indigo-400 font-extrabold shadow-md shadow-indigo-500/10' : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}>
+                                                            <span className="text-base">{suitDetails[key].previewIcon}</span>
+                                                            <span>{suitDetails[key].name}</span>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <div>
+                                                <label className="text-xs font-bold text-slate-300 mb-2 block">ជ្រើសរើសពណ៌ផ្ទៃក្រោយ</label>
+                                                <div className="grid grid-cols-3 gap-2">
+                                                    {Object.keys(bgColorsDetails).map((key) => (
+                                                        <button key={key} onClick={() => setBgColor(key)} className={`flex items-center gap-1.5 p-2 rounded-lg border text-xs font-semibold ${bgColor === key ? 'border-indigo-500 bg-indigo-950 text-indigo-300' : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-300 hover:bg-slate-800'}`}>
+                                                            <div className="w-3.5 h-3.5 rounded-full border border-slate-700 shadow-sm" style={{ background: bgColorsDetails[key].code }} />
+                                                            <span className="text-[10px] font-bold">{bgColorsDetails[key].name}</span>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <div>
+                                                <label className="text-xs font-bold text-slate-300 mb-2 block">កម្រិតខាត់ស្បែកមុខ (Skin Retouch)</label>
+                                                <div className="grid grid-cols-3 gap-2">
+                                                    {Object.keys(skinDetails).map((key) => (
+                                                        <button key={key} onClick={() => setSkinRetouch(key)} className={`py-2 rounded-lg text-xs font-bold border ${skinRetouch === key ? 'border-indigo-500 bg-indigo-950 text-indigo-300' : 'border-slate-800 bg-slate-950 text-slate-400 hover:bg-slate-800'}`}>
+                                                            {skinDetails[key].name}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <div>
+                                                <label className="text-xs font-bold text-slate-300 mb-2 block">សំណូមពររូបភាពបន្ថែម (ជម្រើសចិត្តចង់)</label>
+                                                <input type="text" value={customPrompt} onChange={(e) => setCustomPrompt(e.target.value)} placeholder="ឧទាហរណ៍៖ បន្ថែមវ៉ែនតា, ញញឹមបន្តិច..." className="w-full text-xs p-2.5 border border-slate-800 rounded-lg focus:ring-2 focus:ring-indigo-500 bg-slate-950 text-slate-200 placeholder-slate-600 focus:outline-none" />
+                                            </div>
+
+                                            {error && <div className="bg-red-950/40 text-red-400 p-3 rounded-xl text-xs font-medium border border-red-900/50">{error}</div>}
+
+                                            <button onClick={generateAIPhoto} disabled={isProcessing || !originalImage} className={`w-full py-4 px-6 rounded-xl font-bold text-white shadow-lg transition-all text-sm flex items-center justify-center gap-2 ${isProcessing ? 'bg-slate-800 text-slate-500 cursor-not-allowed' : 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 transform active:scale-95 shadow-indigo-600/10'}`}>
+                                                {isProcessing ? (
+                                                    <>
+                                                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                                                        <span>កំពុងកែច្នៃជាមួយ AI...</span>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <i data-lucide="sparkles" className="w-4 h-4"></i>
+                                                        <span>បម្លែងជារូបថតកាត AI ឥឡូវនេះ</span>
+                                                    </>
+                                                )}
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Right Canvas Display */}
+                                <div className="lg:col-span-7">
+                                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-white min-h-[490px] flex flex-col justify-between shadow-2xl relative overflow-hidden">
+                                        <div className="border-b border-slate-800 pb-3 flex justify-between items-center z-10">
+                                            <span className="text-xs font-semibold text-slate-400">ផ្ទាំងកែច្នៃរូបភាពអាជីព (PRO CANVAS)</span>
+                                            <span className="bg-indigo-500/20 text-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold">Gemini 2.5 Flash-Lite</span>
+                                        </div>
+
+                                        <div className="flex-1 flex items-center justify-center my-6 z-10">
+                                            {isProcessing ? (
+                                                <div className="text-center max-w-xs animate-pulse">
+                                                    <div className="w-14 h-14 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+                                                    <p className="text-sm font-bold text-indigo-300 mb-1">ស្ទូឌីយោ AI កំពុងដំណើរការ</p>
+                                                    <p className="text-xs text-slate-400">{steps[processingStep]}</p>
+                                                </div>
+                                            ) : generatedImage ? (
+                                                <div ref={sliderRef} className="relative w-full max-w-xs aspect-[3/4] rounded-xl overflow-hidden border-4 border-slate-800 select-none shadow-2xl animate-scale-in">
+                                                    <img src={generatedImage} className="absolute inset-0 w-full h-full object-cover" />
+                                                    <div className="absolute inset-y-0 left-0 overflow-hidden" style={{ width: `${sliderPosition}%` }}>
+                                                        <img src={originalImage} className="absolute inset-0 object-cover max-w-none" style={{ width: sliderRef.current?.getBoundingClientRect().width, height: '100%' }} />
+                                                    </div>
+                                                    <div className="absolute inset-y-0 cursor-ew-resize flex items-center justify-center w-1" style={{ left: `${sliderPosition}%` }} onMouseDown={() => setIsDraggingSlider(true)}>
+                                                        <div className="absolute h-full w-0.5 bg-white shadow-md"></div>
+                                                        <div className="absolute w-8 h-8 rounded-full bg-indigo-600 border-2 border-white shadow-xl flex items-center justify-center cursor-grab active:cursor-grabbing">
+                                                            <i data-lucide="chevrons-left-right" className="w-3.5 h-3.5 text-white"></i>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            ) : originalImage ? (
+                                                <div className="text-center">
+                                                    <img src={originalImage} className="max-h-56 rounded-lg border border-slate-850 shadow-md mx-auto mb-3" />
+                                                    <p className="text-xs text-slate-400">រូបថតដើមត្រូវបានរក្សាទុក។ សូមចុចប៊ូតុង "បម្លែងជារូបថតកាត AI"</p>
+                                                </div>
+                                            ) : (
+                                                <div className="text-center">
+                                                    <div className="w-16 h-16 bg-slate-950 rounded-2xl flex items-center justify-center mx-auto mb-3 border border-slate-800">
+                                                        <i data-lucide="image" className="w-8 h-8 text-slate-600"></i>
+                                                    </div>
+                                                    <p className="text-xs text-slate-500">មិនទាន់មានរូបភាពបង្ហាញ។ សូម Upload រូបថតជាមុនសិន។</p>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        <div className="border-t border-slate-800 pt-3 flex justify-between items-center z-10">
+                                            <div className="text-left">
+                                                <p className="text-[10px] text-slate-500">ទំហំបញ្ចេញ៖</p>
+                                                <p className="text-xs font-bold text-indigo-400">3x4 cm / 4x6 cm</p>
+                                            </div>
+                                            {generatedImage && (
+                                                <button onClick={downloadResult} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2 px-5 rounded-xl shadow-md transition-all flex items-center gap-1.5">
+                                                    <i data-lucide="download" className="w-3.5 h-3.5"></i> ទាញយករូបថតកាត (HD)
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="bg-slate-900 border border-slate-800 shadow-xl rounded-2xl p-6 max-w-2xl mx-auto animate-fade-in text-slate-300">
+                                <h2 className="text-lg font-bold mb-4 flex items-center gap-2 text-indigo-400">
+                                    <i data-lucide="help-circle" className="w-5 h-5"></i> របៀបបង្កើត Gemini API Key ឥតគិតថ្លៃ
+                                </h2>
+                                <ol className="list-decimal list-inside text-xs space-y-3 leading-relaxed text-slate-400">
+                                    <li>ចូលទៅកាន់គេហទំព័រ <a href="https://aistudio.google.com" target="_blank" className="text-indigo-400 font-bold underline">Google AI Studio</a>។</li>
+                                    <li>Log in ជាមួយគណនី Google (Gmail) របស់អ្នក។</li>
+                                    <li>ចុចលើប៊ូតុង <strong className="text-slate-200">"Get API Key"</strong> នៅផ្នែកខាងលើឆ្វេង។</li>
+                                    <li>ចុច <strong className="text-slate-200">"Create API Key"</strong> រួចជ្រើសរើស Project ណាមួយ ដើម្បីបង្កើត។</li>
+                                    <li>Copy កូដដែលផ្ដើមដោយ <strong className="text-slate-200">"AIzaSy..."</strong> យកមកផាស (Paste) ចូលក្នុងកម្មវិធីរបស់យើង រួចចុច រក្សាទុក ជាការស្រេច!</li>
+                                </ol>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* API Key Modal Input */}
+                    {showKeyModal && (
+                        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+                            <div className="bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-800 animate-scale-in text-slate-300">
+                                <h3 className="text-md font-bold text-white mb-2 flex items-center gap-2">
+                                    <i data-lucide="key" className="w-5 h-5 text-indigo-500"></i> កំណត់ API Key ផ្ទាល់ខ្លួន
+                                </h3>
+                                <p className="text-xs text-slate-400 mb-4 leading-relaxed font-normal">
+                                    ដើម្បីដំណើរការបម្លែងរូបភាព AI បានលឿន និងឥតគិតថ្លៃ សូមបំពេញ Gemini API Key របស់អ្នក។ Key នេះនឹងត្រូវរក្សាទុកក្នុងកុំព្យូទ័ររបស់អ្នកដោយសុវត្ថិភាព។
+                                </p>
+                                <input type="password" placeholder="AIzaSy..." value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="w-full text-xs p-3 border border-slate-800 rounded-lg focus:ring-2 focus:ring-indigo-500 bg-slate-950 text-slate-200 placeholder-slate-700 focus:outline-none mb-4 font-mono" />
+                                <div className="flex gap-2">
+                                    <button onClick={handleSaveApiKey} className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-colors">រក្សាទុក</button>
+                                    <button onClick={() => { setApiKey(""); localStorage.removeItem(`gemini_key_${user?.uid === "guest-user-id-local" ? "guest" : user?.uid}`); setShowKeyModal(false); }} className="px-3 py-2.5 rounded-xl border border-slate-800 hover:bg-slate-800 text-slate-400 font-bold text-xs transition-colors">សម្អាត Key</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Footer */}
+                    <footer className="bg-slate-950 text-slate-500 text-[11px] py-6 text-center border-t border-slate-900 mt-12">
+                        <p>© 2026 StudioID AI - ដំណើរការនៅលើ GitHub Pages ឥតគិតថ្លៃ និងមានសុវត្ថិភាពខ្ពស់</p>
+                    </footer>
+
+                </div>
+            );
+        }
+
+        // Render application inside root element
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
